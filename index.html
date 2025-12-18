@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>纯前端 PDF/Word/Excel 转换工具 (Pro)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- 核心库 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    
+    <style>
+        /* 动画与交互 */
+        .drag-active { border-color: #3b82f6 !important; background-color: #eff6ff !important; transform: scale(1.01); }
+        .transition-all-300 { transition: all 0.3s ease; }
+        
+        /* 模拟 A4 纸张预览效果 */
+        .a4-page {
+            width: 210mm;
+            min-height: 297mm;
+            padding: 20mm;
+            margin: 0 auto 20px auto;
+            background: white;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            color: #000;
+            font-family: 'Times New Roman', serif;
+            line-height: 1.5;
+            font-size: 12pt;
+            overflow-wrap: break-word;
+        }
+        
+        /* 表格样式优化 */
+        .a4-page table { border-collapse: collapse; width: 100%; margin-bottom: 1em; }
+        .a4-page th, .a4-page td { border: 1px solid #000; padding: 4px 8px; }
+        .a4-page img { max-width: 100%; height: auto; display: block; margin: 10px auto; }
+        
+        /* 移动端适配 */
+        @media (max-width: 768px) {
+            .a4-page { width: 100%; padding: 10mm; }
+        }
+
+        /* 滚动条美化 */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen font-sans selection:bg-blue-100 selection:text-blue-900">
+
+    <nav class="bg-white/80 backdrop-blur-md sticky top-0 z-50 border-b border-gray-200">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex justify-between h-16 items-center">
+                <div class="flex items-center gap-3">
+                    <div class="bg-blue-600 text-white p-2 rounded-lg shadow-lg shadow-blue-600/30">
+                        <i class="fa-solid fa-file-convert text-xl"></i>
+                    </div>
+                    <h1 class="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-indigo-600">
+                        LocalConverter Pro
+                    </h1>
+                </div>
+                <div class="text-xs font-mono bg-gray-100 px-3 py-1 rounded-full text-gray-500 border border-gray-200">
+                    <i class="fa-solid fa-shield-halved mr-1"></i> 100% 本地运行
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <main class="max-w-4xl mx-auto px-4 py-8">
+        
+        <!-- 顶部切换卡 -->
+        <div class="bg-white p-1.5 rounded-2xl shadow-sm border border-gray-200 mb-8 flex max-w-lg mx-auto">
+            <button onclick="switchTab('toPDF')" id="btn-toPDF" class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all-300 flex items-center justify-center gap-2">
+                <i class="fa-solid fa-file-pdf"></i> 转为 PDF
+            </button>
+            <button onclick="switchTab('fromPDF')" id="btn-fromPDF" class="flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all-300 flex items-center justify-center gap-2">
+                <i class="fa-solid fa-file-word"></i> PDF 转 Office
+            </button>
+        </div>
+
+        <!-- 主卡片 -->
+        <div class="bg-white rounded-3xl shadow-xl border border-white/50 overflow-hidden relative">
+            
+            <!-- 拖拽区域 -->
+            <div id="drop-zone" class="p-12 md:p-16 text-center border-4 border-dashed border-gray-100 m-4 rounded-2xl transition-all-300 hover:border-blue-200 group cursor-pointer relative bg-gray-50/50">
+                <input type="file" id="file-input" class="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10" />
+                
+                <div class="pointer-events-none transition-transform group-hover:scale-110 duration-300">
+                    <div class="w-20 h-20 bg-blue-50 text-blue-500 rounded-full flex items-center justify-center mx-auto mb-6 shadow-sm">
+                        <i class="fa-solid fa-cloud-arrow-up text-3xl"></i>
+                    </div>
+                </div>
+                
+                <h3 class="text-xl font-bold text-gray-800 mb-2">点击或拖拽文件到这里</h3>
+                <p class="text-gray-500 mb-6" id="supported-formats-text">支持 Word (.docx) 或 Excel (.xlsx)</p>
+                
+                <div class="flex justify-center gap-4 text-xs text-gray-400 font-mono">
+                    <span class="flex items-center"><i class="fa-solid fa-lock mr-1.5"></i>数据不上传服务器</span>
+                    <span class="flex items-center"><i class="fa-solid fa-bolt mr-1.5"></i>Wasm 极速处理</span>
+                </div>
+            </div>
+
+            <!-- 处理中/结果覆盖层 -->
+            <div id="processing-overlay" class="hidden absolute inset-0 bg-white/95 backdrop-blur-sm z-20 flex flex-col items-center justify-center p-8 transition-opacity">
+                
+                <!-- 状态图标 -->
+                <div id="status-icon" class="mb-6 text-5xl text-blue-600 animate-bounce">
+                    <i class="fa-solid fa-cog fa-spin"></i>
+                </div>
+
+                <h2 id="status-title" class="text-2xl font-bold text-gray-800 mb-2">正在解析...</h2>
+                <p id="status-desc" class="text-gray-500 mb-8 text-center max-w-md">正在利用浏览器算力处理您的文档，大型文件可能需要几秒钟。</p>
+
+                <!-- 进度条 -->
+                <div class="w-full max-w-md bg-gray-100 rounded-full h-3 mb-4 overflow-hidden shadow-inner">
+                    <div id="progress-bar" class="bg-gradient-to-r from-blue-500 to-indigo-600 h-full rounded-full transition-all duration-300 w-0 relative overflow-hidden">
+                        <div class="absolute inset-0 bg-white/20 animate-[pulse_2s_infinite]"></div>
+                    </div>
+                </div>
+                <div class="text-xs font-mono text-gray-400 mb-8" id="progress-text">0%</div>
+
+                <!-- 完成后的操作按钮 -->
+                <div id="action-buttons" class="hidden flex flex-col sm:flex-row gap-4 w-full max-w-md animate-[fadeIn_0.5s_ease-out]">
+                    <button id="btn-download-main" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white px-6 py-3.5 rounded-xl font-bold shadow-lg shadow-blue-600/30 transition-transform active:scale-95 flex items-center justify-center gap-2">
+                        <i class="fa-solid fa-download"></i> <span id="btn-download-text">下载文件</span>
+                    </button>
+                    <!-- PDF转Office时的额外选项 -->
+                    <button id="btn-download-secondary" class="hidden flex-1 bg-green-600 hover:bg-green-700 text-white px-6 py-3.5 rounded-xl font-bold shadow-lg shadow-green-600/30 transition-transform active:scale-95 items-center justify-center gap-2">
+                        <i class="fa-solid fa-file-csv"></i> 下载表格 (CSV)
+                    </button>
+                    <button onclick="resetApp()" class="px-6 py-3.5 rounded-xl font-bold text-gray-600 hover:bg-gray-100 transition-colors border border-gray-200">
+                        重置
+                    </button>
+                </div>
+
+                <!-- 错误信息 -->
+                <div id="error-box" class="hidden mt-4 p-4 bg-red-50 text-red-700 rounded-xl border border-red-100 max-w-md text-sm">
+                    <i class="fa-solid fa-circle-exclamation mr-2"></i> <span id="error-msg"></span>
+                    <button onclick="resetApp()" class="block mt-2 text-red-800 font-bold underline text-xs">重试</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 预览区域 (对于 Word->PDF 可见) -->
+        <div id="preview-section" class="hidden mt-12 animate-[fadeIn_0.5s_ease-out]">
+            <div class="flex items-center justify-between mb-6">
+                <h3 class="font-bold text-gray-400 uppercase text-sm tracking-wider">打印预览 (生成效果)</h3>
+                <span class="text-xs bg-yellow-100 text-yellow-700 px-2 py-1 rounded">
+                    <i class="fa-solid fa-triangle-exclamation mr-1"></i>样式仅供参考
+                </span>
+            </div>
+            <!-- 这个容器内部会动态生成 .a4-page 元素 -->
+            <div id="preview-container" class="bg-gray-200/50 p-4 md:p-8 rounded-xl overflow-auto border-inner shadow-inner max-h-[600px]"></div>
+        </div>
+
+    </main>
+
+    <script>
+        // --- 配置 ---
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+        // --- 全局变量 ---
+        let state = {
+            mode: 'toPDF', // 'toPDF' | 'fromPDF'
+            file: null,
+            pdfDoc: null, // 缓存解析后的 PDF
+            extractedText: '', // 缓存提取的文本
+            extractedCsv: ''   // 缓存提取的 CSV
+        };
+
+        // --- DOM ---
+        const els = {
+            dropZone: document.getElementById('drop-zone'),
+            fileInput: document.getElementById('file-input'),
+            processingOverlay: document.getElementById('processing-overlay'),
+            statusIcon: document.getElementById('status-icon'),
+            statusTitle: document.getElementById('status-title'),
+            statusDesc: document.getElementById('status-desc'),
+            progressBar: document.getElementById('progress-bar'),
+            progressText: document.getElementById('progress-text'),
+            actionButtons: document.getElementById('action-buttons'),
+            btnDownloadMain: document.getElementById('btn-download-main'),
+            btnDownloadText: document.getElementById('btn-download-text'),
+            btnDownloadSecondary: document.getElementById('btn-download-secondary'),
+            errorBox: document.getElementById('error-box'),
+            errorMsg: document.getElementById('error-msg'),
+            previewSection: document.getElementById('preview-section'),
+            previewContainer: document.getElementById('preview-container'),
+            supportedFormatsText: document.getElementById('supported-formats-text'),
+            btnToPDF: document.getElementById('btn-toPDF'),
+            btnFromPDF: document.getElementById('btn-fromPDF')
+        };
+
+        // --- 初始化 ---
+        switchTab('toPDF');
+
+        // --- Tab 切换 ---
+        function switchTab(mode) {
+            state.mode = mode;
+            resetApp();
+            
+            const activeClass = "bg-blue-600 text-white shadow-md";
+            const inactiveClass = "text-gray-600 hover:bg-gray-50";
+
+            if (mode === 'toPDF') {
+                els.btnToPDF.className = `flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all-300 flex items-center justify-center gap-2 ${activeClass}`;
+                els.btnFromPDF.className = `flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all-300 flex items-center justify-center gap-2 ${inactiveClass}`;
+                els.supportedFormatsText.textContent = "支持 Word (.docx) 或 Excel (.xlsx)";
+                els.fileInput.accept = ".docx,.xlsx";
+            } else {
+                els.btnFromPDF.className = `flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all-300 flex items-center justify-center gap-2 ${activeClass}`;
+                els.btnToPDF.className = `flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all-300 flex items-center justify-center gap-2 ${inactiveClass}`;
+                els.supportedFormatsText.textContent = "支持 PDF (.pdf)";
+                els.fileInput.accept = ".pdf";
+            }
+        }
+
+        // --- 重置 ---
+        function resetApp() {
+            state.file = null;
+            state.pdfDoc = null;
+            state.extractedText = '';
+            state.extractedCsv = '';
+            
+            els.fileInput.value = '';
+            els.processingOverlay.classList.add('hidden');
+            els.actionButtons.classList.add('hidden');
+            els.errorBox.classList.add('hidden');
+            els.previewSection.classList.add('hidden');
+            els.previewContainer.innerHTML = '';
+            els.btnDownloadSecondary.classList.add('hidden');
+            
+            // 重置状态UI
+            els.statusIcon.innerHTML = '<i class="fa-solid fa-cog fa-spin"></i>';
+            els.statusIcon.className = "mb-6 text-5xl text-blue-600";
+            updateProgress(0);
+        }
+
+        // --- 事件监听 ---
+        els.dropZone.addEventListener('dragover', (e) => { e.preventDefault(); els.dropZone.classList.add('drag-active'); });
+        els.dropZone.addEventListener('dragleave', () => { els.dropZone.classList.remove('drag-active'); });
+        els.dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            els.dropZone.classList.remove('drag-active');
+            if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+        });
+        els.fileInput.addEventListener('change', (e) => { if(e.target.files.length) handleFile(e.target.files[0]); });
+
+        // --- 文件处理主入口 ---
+        async function handleFile(file) {
+            state.file = file;
+            const ext = file.name.split('.').pop().toLowerCase();
+            
+            // 验证
+            let valid = false;
+            if (state.mode === 'toPDF' && ['docx', 'xlsx'].includes(ext)) valid = true;
+            if (state.mode === 'fromPDF' && ext === 'pdf') valid = true;
+
+            if (!valid) {
+                alert(`格式错误：当前模式不支持 .${ext} 文件`);
+                return;
+            }
+
+            // 显示处理界面
+            els.processingOverlay.classList.remove('hidden');
+            els.statusTitle.textContent = "正在准备...";
+            els.statusDesc.textContent = `正在读取 ${file.name}`;
+            
+            try {
+                if (state.mode === 'toPDF') {
+                    if (ext === 'docx') await processDocx(file);
+                    else await processExcel(file);
+                } else {
+                    await processPdf(file);
+                }
+            } catch (err) {
+                console.error(err);
+                els.statusIcon.innerHTML = '<i class="fa-solid fa-circle-xmark"></i>';
+                els.statusIcon.className = "mb-6 text-5xl text-red-500";
+                els.statusTitle.textContent = "处理失败";
+                els.errorBox.classList.remove('hidden');
+                els.errorMsg.textContent = err.message || "未知错误";
+            }
+        }
+
+        // --- 逻辑 1: Word -> PDF ---
+        async function processDocx(file) {
+            updateProgress(10, "解析 Word 结构...");
+            const arrayBuffer = await readFile(file);
+            
+            const result = await mammoth.convertToHtml({ arrayBuffer: arrayBuffer });
+            
+            // 创建预览 (A4样式)
+            updateProgress(40, "排版渲染中...");
+            els.previewContainer.innerHTML = `<div class="a4-page">${result.value}</div>`;
+            els.previewSection.classList.remove('hidden');
+
+            updateProgress(60, "正在生成 PDF 二进制流...");
+            
+            // 绑定下载事件 (生成PDF通常比较慢，我们在点击下载时才真正生成文件，或者在这里预生成)
+            // 为了体验，我们这里直接准备下载逻辑
+            setupDownloadButton("下载 PDF", async () => {
+                const element = els.previewContainer.querySelector('.a4-page');
+                const opt = {
+                    margin: 0, 
+                    filename: file.name.replace('.docx', '.pdf'),
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true, letterRendering: true },
+                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+                };
+                
+                // 临时的全屏遮罩显示“生成中”
+                const originalText = els.btnDownloadText.textContent;
+                els.btnDownloadText.textContent = "生成中...";
+                await html2pdf().set(opt).from(element).save();
+                els.btnDownloadText.textContent = originalText;
+            });
+            
+            finishSuccess();
+        }
+
+        // --- 逻辑 2: Excel -> PDF ---
+        async function processExcel(file) {
+            updateProgress(10, "读取表格数据...");
+            const arrayBuffer = await readFile(file);
+            const workbook = XLSX.read(arrayBuffer);
+            const sheet = workbook.Sheets[workbook.SheetNames[0]];
+            const html = XLSX.utils.sheet_to_html(sheet);
+
+            updateProgress(40, "排版渲染中...");
+            // Excel 通常较宽，使用 landscape 样式的 CSS
+            els.previewContainer.innerHTML = `
+                <div class="a4-page" style="width: 297mm; min-height: 210mm;">
+                    <h2 style="text-align:center; margin-bottom:1em;">${file.name}</h2>
+                    ${html}
+                </div>`;
+            els.previewSection.classList.remove('hidden');
+
+            setupDownloadButton("下载 PDF", async () => {
+                const element = els.previewContainer.querySelector('.a4-page');
+                const opt = {
+                    margin: 5,
+                    filename: file.name.replace('.xlsx', '.pdf'),
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2 },
+                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'landscape' }
+                };
+                await html2pdf().set(opt).from(element).save();
+            });
+
+            finishSuccess();
+        }
+
+        // --- 逻辑 3: PDF -> Office (增强版) ---
+        async function processPdf(file) {
+            updateProgress(5, "加载 PDF 引擎...");
+            const arrayBuffer = await readFile(file);
+            const loadingTask = pdfjsLib.getDocument({data: arrayBuffer});
+            state.pdfDoc = await loadingTask.promise;
+            
+            let fullText = "";
+            let csvContent = "";
+            const totalPages = state.pdfDoc.numPages;
+
+            for (let i = 1; i <= totalPages; i++) {
+                // *** 关键优化：让出主线程，防止卡死 ***
+                if (i % 3 === 0) await new Promise(r => setTimeout(r, 10));
+                
+                updateProgress(Math.floor((i / totalPages) * 80), `分析第 ${i}/${totalPages} 页...`);
+                
+                const page = await state.pdfDoc.getPage(i);
+                const textContent = await page.getTextContent();
+                const viewport = page.getViewport({ scale: 1.0 });
+
+                // 1. 提取文本 (用于 Word)
+                const pageText = extractTextFromItems(textContent.items, viewport.height);
+                fullText += pageText + "\n\n";
+
+                // 2. 尝试提取表格 (用于 Excel/CSV)
+                const pageCsv = extractCsvFromItems(textContent.items, viewport.height);
+                csvContent += pageCsv;
+            }
+
+            state.extractedText = fullText;
+            state.extractedCsv = csvContent;
+
+            // 设置下载按钮
+            setupDownloadButton("下载 Word (.doc)", () => {
+                downloadString(generateWordHtml(state.extractedText), file.name.replace('.pdf', '.doc'), 'application/msword');
+            });
+
+            // 显示第二个按钮：CSV 下载
+            els.btnDownloadSecondary.classList.remove('hidden');
+            els.btnDownloadSecondary.classList.add('flex');
+            els.btnDownloadSecondary.onclick = () => {
+                // 添加 BOM 头解决 Excel 中文乱码
+                const bom = '\uFEFF'; 
+                downloadString(bom + state.extractedCsv, file.name.replace('.pdf', '.csv'), 'text/csv;charset=utf-8');
+            };
+
+            finishSuccess("解析完成");
+        }
+
+        // --- 辅助算法：从 PDF Items 提取文本 (保留基本段落) ---
+        function extractTextFromItems(items, pageHeight) {
+            // Y坐标倒序（从上到下），X坐标正序
+            items.sort((a, b) => {
+                const yDiff = Math.abs(b.transform[5] - a.transform[5]);
+                if (yDiff > 5) return b.transform[5] - a.transform[5]; // 视为不同行
+                return a.transform[4] - b.transform[4]; // 同行按 X 排序
+            });
+
+            let text = "";
+            let lastY = -1;
+            
+            items.forEach(item => {
+                const y = item.transform[5];
+                if (lastY !== -1 && Math.abs(y - lastY) > 10) {
+                    text += "\n";
+                }
+                text += item.str + " ";
+                lastY = y;
+            });
+            return text;
+        }
+
+        // --- 辅助算法：简单的坐标聚类提取 CSV (尝试还原表格) ---
+        function extractCsvFromItems(items, pageHeight) {
+            // 1. 按行分组 (Y坐标阈值 4px)
+            const rows = {};
+            items.forEach(item => {
+                // 对 Y 坐标进行取整/模糊化，以便对齐微小抖动
+                const y = Math.floor(item.transform[5] / 4) * 4; 
+                if (!rows[y]) rows[y] = [];
+                rows[y].push(item);
+            });
+
+            // 2. 将行对象转为数组并按 Y 倒序 (从页面顶部开始)
+            const sortedRows = Object.keys(rows)
+                .map(Number)
+                .sort((a, b) => b - a)
+                .map(y => rows[y]);
+
+            let csv = "";
+            
+            // 3. 处理每一行
+            sortedRows.forEach(rowItems => {
+                // 行内按 X 排序
+                rowItems.sort((a, b) => a.transform[4] - b.transform[4]);
+                
+                // 简单的列分割：如果两个词距离超过 20px，视为新的一列
+                let rowLine = [];
+                let lastX = -999;
+                let lastStrLen = 0; // 估算上一个字符串的结束位置
+
+                rowItems.forEach(item => {
+                    const x = item.transform[4];
+                    // 粗略估算间隔。Item.width 很多时候不准，这里用简化逻辑
+                    // 实际上应该用 item.width，但 PDF.js 有时返回 0
+                    if (x - lastX > 50) { 
+                        // 新列
+                        rowLine.push(`"${item.str.replace(/"/g, '""')}"`);
+                    } else {
+                        // 同一列的延续 (或者粘连)
+                        if (rowLine.length > 0) {
+                            let lastVal = rowLine[rowLine.length - 1];
+                            // 去掉引号追加内容
+                            lastVal = lastVal.substring(1, lastVal.length - 1);
+                            rowLine[rowLine.length - 1] = `"${lastVal}${item.str.replace(/"/g, '""')}"`;
+                        } else {
+                             rowLine.push(`"${item.str.replace(/"/g, '""')}"`);
+                        }
+                    }
+                    lastX = x + (item.width || item.str.length * 5);
+                });
+                csv += rowLine.join(",") + "\n";
+            });
+            
+            return csv;
+        }
+
+        // --- 工具函数 ---
+        function updateProgress(percent, text) {
+            els.progressBar.style.width = `${percent}%`;
+            if (text) els.progressText.textContent = `${text} (${percent}%)`;
+            else els.progressText.textContent = `${percent}%`;
+        }
+
+        function finishSuccess(title = "转换完成!") {
+            updateProgress(100, "就绪");
+            els.statusIcon.innerHTML = '<i class="fa-solid fa-circle-check"></i>';
+            els.statusIcon.className = "mb-6 text-5xl text-green-500 animate-[bounce_1s_ease-out]";
+            els.statusTitle.textContent = title;
+            els.statusDesc.textContent = "您的文件已准备好，所有处理均在本地完成。";
+            els.progressBar.parentElement.classList.add('hidden'); // 隐藏进度条
+            els.progressText.classList.add('hidden');
+            els.actionButtons.classList.remove('hidden');
+            els.actionButtons.classList.add('flex');
+        }
+
+        function setupDownloadButton(text, callback) {
+            els.btnDownloadText.textContent = text;
+            els.btnDownloadMain.onclick = callback;
+        }
+
+        function generateWordHtml(bodyContent) {
+            return `
+                <html xmlns:o='urn:schemas-microsoft-com:office:office' xmlns:w='urn:schemas-microsoft-com:office:word' xmlns='http://www.w3.org/TR/REC-html40'>
+                <head><meta charset='utf-8'><title>Export</title>
+                <style>body { font-family: 'Times New Roman'; white-space: pre-wrap; }</style>
+                </head><body>${bodyContent}</body></html>
+            `;
+        }
+
+        function downloadString(content, filename, mimeType) {
+            const blob = new Blob([content], { type: mimeType });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+                document.body.removeChild(a);
+                window.URL.revokeObjectURL(url);
+            }, 100);
+        }
+
+        function readFile(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reject;
+                reader.readAsArrayBuffer(file);
+            });
+        }
+    </script>
+</body>
+</html>
